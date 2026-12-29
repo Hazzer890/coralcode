@@ -24,3 +24,14 @@ tools/coral.py status
 tools/coral.py flash firmware/stock/apex_latest_single_ep.bin
 tools/coral.py r32 0x1a30c
 ```
+
+## Patched firmware
+
+`tools/build_patch.py` builds `firmware/patched/coralcode_single_ep.bin` from the stock image. It adds:
+
+- manufacturer and product strings
+- a WebUSB descriptor, so a browser can open the stick
+- Microsoft OS 2.0 descriptors, so Windows binds WinUSB without a driver install (not tested on Windows yet)
+- a fix for the interrupt endpoint's `wBytesPerInterval`, which Linux used to correct on every plug
+
+Register access and the bulk endpoints are unchanged. `re/NOTES.md` has the map of the stock image that the patch relies on.
