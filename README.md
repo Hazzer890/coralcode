@@ -3,3 +3,24 @@
 # coralCode
 
 Created in [T3 Code](https://t3.codes).
+
+Reverse engineering and patching the firmware of the Google Coral USB Accelerator.
+
+The stick has no firmware of its own. It starts in a bootloader (`1a6e:089a`), the host uploads an 8051 image over DFU, and it comes back as `18d1:9302`. The bootloader accepts modified images, and unplugging the stick restores it.
+
+## Layout
+
+- `firmware/stock/` holds Google's two images, copied unchanged from [libedgetpu](https://github.com/google-coral/libedgetpu/tree/master/driver/usb) (Apache 2.0).
+- `firmware/patched/` holds modified images. `probe_bcddevice.bin` changes only the device version, to prove a patched image runs.
+- `re/` holds radare2 disassemblies of both stock images.
+- `tools/coral.py` returns the stick to its bootloader, uploads an image, and reads chip registers.
+
+## Usage
+
+Needs `uv`, `dfu-util` and a udev rule that gives your user access to both USB IDs.
+
+```
+tools/coral.py status
+tools/coral.py flash firmware/stock/apex_latest_single_ep.bin
+tools/coral.py r32 0x1a30c
+```
