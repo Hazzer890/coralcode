@@ -1,0 +1,7 @@
+{
+  "name": "coralcode-web",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node test-node.mjs" },
+  "devDependencies": { "usb": "^2.14.0" }
+}

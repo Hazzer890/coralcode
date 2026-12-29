@@ -25,3 +25,22 @@ A usbmon trace of the smallest model shows one inference as:
 The instruction stream is sent again on every inference. Bulk-out runs at roughly 430 MB/s, which is close to what a 5 Gbps link can carry.
 
 The firmware's interrupt handler sits inside the 200 µs step along with the chip's own compute time. A control request through the firmware takes 60 to 80 µs round trip, so the handler is likely tens of microseconds. That caps what a faster handler could save at about 1% on the smallest model and well under 1% on the others.
+
+## Link power management
+
+`build_patch.py --lpm` builds an image that advertises U1 and U2 exit latencies (10 µs and 2047 µs). Linux then enables U1 and leaves U2 off. Three alternating benchmark runs showed no change in timing or output, and no link errors. Power draw was not measured, so the saving is unknown.
+
+## Re-sending the instruction stream
+
+The chip needs the instruction stream on every inference. Sending only the input after a first normal inference produced no result within 2 seconds, and left the stick unresponsive until it was unplugged.
+
+## JavaScript driver
+
+`web/coral.js` under Node 24, against the same stick, 200 runs each:
+
+| Model | libedgetpu | coral.js |
+|---|---|---|
+| MobileNet v1 0.25 128 | 0.81 ms | 1.04 ms |
+| MobileNet v2 1.0 224 | 2.69 ms | 2.98 ms |
+
+Outputs match libedgetpu byte for byte on both models.

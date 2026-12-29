@@ -4,11 +4,13 @@
 Adds string descriptors, WebUSB and Microsoft OS 2.0 descriptors, and fixes the
 interrupt endpoint's wBytesPerInterval. New code and data are appended to the image.
 """
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 STOCK = ROOT / "firmware/stock/apex_latest_single_ep.bin"
-OUT = ROOT / "firmware/patched/coralcode_single_ep.bin"
+LPM = "--lpm" in sys.argv  # experimental: advertise U1/U2 exit latencies so the host enables link power management
+OUT = ROOT / ("firmware/patched/coralcode_lpm_single_ep.bin" if LPM else "firmware/patched/coralcode_single_ep.bin")
 
 VENDOR_CODE = 0x02  # bRequest for both WebUSB (wIndex 2) and MS OS 2.0 (wIndex 7)
 LANDING_URL = "github.com/Hazzer890/coralcode"
@@ -89,7 +91,11 @@ class Asm:
 def build():
     fw = bytearray(STOCK.read_bytes())
     msos = msos_descriptor_set()
-    new_bos = bos(bytes(fw[0x199A:0x19AB]), len(msos))
+    stock_caps = bytearray(fw[0x199A:0x19AB])  # USB 2.0 extension (7 bytes) + SuperSpeed capability (10 bytes)
+    if LPM:
+        assert stock_caps[7:10] == b"\x0a\x10\x03" and stock_caps[14:17] == bytes(3)
+        stock_caps[14:17] = bytes([0x0A, 0xFF, 0x07])  # bU1DevExitLat 10 us, wU2DevExitLat 2047 us (the maximums)
+    new_bos = bos(bytes(stock_caps), len(msos))
     a = Asm(len(fw))
 
     # String descriptors 1 and 2. Entered from 0x0a37 with A = string index (non-zero).

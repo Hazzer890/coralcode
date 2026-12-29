@@ -55,3 +55,20 @@ No per-chip ID has been confirmed. The block at chip address 0x1a200 (`efuse_00`
 ## Warm reboot
 
 The firmware survives a warm reboot of the host, because the USB port keeps power. Only unplugging or a DFU_DETACH returns the stick to its bootloader.
+
+## Bulk protocol (single-endpoint mode)
+
+Everything the host sends goes to endpoint 1 as an 8-byte header followed by the data. The header is a 32-bit length and a tag: 0 instructions, 1 input, 2 parameters.
+
+- Loading a model: the parameter-caching executable's instructions, then its parameters, then a 16-byte event on endpoint 0x82.
+- One inference: the inference executable's instructions, then the input. The output arrives on endpoint 0x81, padded to 8 bytes, then a 16-byte event on 0x82.
+
+The executables are FlatBuffers inside the `.tflite` file, found by the `DWN1` identifier. The instruction streams are sent as stored, with no address patching.
+
+## Hanging the stick
+
+Sending an input without its instruction stream hangs the chip. It stops answering control requests, a port reset fails with "device not accepting address", and disabling the port in sysfs does not help. Unplugging it is the only recovery found.
+
+## 8051 clock
+
+`scu_ctrl_3` bit 31 selects the 8051 clock: 500 MHz when clear, 250 MHz when set. The driver runs it at 500 MHz.

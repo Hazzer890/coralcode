@@ -39,3 +39,9 @@ Register access and the bulk endpoints are unchanged. `re/NOTES.md` has the map 
 ## Benchmark
 
 `bench/setup.sh` downloads Google's runtime library and four test models. `bench/bench.py` times them on whatever firmware is running. Results are in `bench/RESULTS.md`.
+
+## Browser driver
+
+`web/coral.js` is a driver written against the WebUSB API. It parses a compiled `_edgetpu.tflite` model, brings the chip up, and runs inference, with no native code. It can also upload firmware over DFU. `web/test-node.mjs` runs it under Node with the `usb` package and checks the output against Google's runtime.
+
+It supports single-input models whose whole graph runs on the chip, such as the MobileNet classifiers. Models with CPU post-processing (SSD) or tiled output layouts are not handled yet, and it has not been run in a browser yet.
