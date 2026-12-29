@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coral in a browser tab</title>
+<meta name="description" content="Run a Google Coral USB Accelerator from a web page over WebUSB. No install.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <p class="kicker">coralcode · WebUSB demo</p>
+  <h1>Coral in a browser tab</h1>
+  <p class="lede">Plug in a Coral USB Accelerator and this page will load its firmware, upload MobileNet v2 and classify your camera, all over WebUSB. There is nothing to install and no native code.</p>
+</header>
+
+<main>
+  <section class="steps" aria-label="Connection">
+    <ol id="steps">
+      <li data-step="firmware"><span class="name">Firmware</span><span class="state">waiting</span></li>
+      <li data-step="chip"><span class="name">Chip</span><span class="state">waiting</span></li>
+      <li data-step="model"><span class="name">Model</span><span class="state">waiting</span></li>
+    </ol>
+    <div class="actions">
+      <button id="connect" type="button">Connect Coral</button>
+      <button id="stop" type="button" class="quiet" hidden>Disconnect</button>
+    </div>
+    <p id="status" role="status">Needs Chrome or Edge on a desktop, and a Coral on a USB 3 port.</p>
+  </section>
+
+  <section class="run" aria-label="Classification">
+    <div class="view">
+      <canvas id="frame" width="224" height="224" aria-label="The 224 by 224 image sent to the chip"></canvas>
+      <video id="camera" playsinline muted hidden></video>
+      <div class="source">
+        <button id="useCamera" type="button" class="quiet" disabled>Use camera</button>
+        <label class="file quiet"><input id="file" type="file" accept="image/*" disabled>Choose an image</label>
+      </div>
+    </div>
+    <div class="results">
+      <h2>Top matches</h2>
+      <ol id="top">
+        <li class="empty">Nothing yet. Connect, then pick the camera or an image.</li>
+      </ol>
+      <dl class="timing">
+        <div><dt>Chip round trip</dt><dd id="ms">…</dd></div>
+        <div><dt>Frames per second</dt><dd id="fps">…</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="notes">
+    <h2>What is happening</h2>
+    <p>The stick has no firmware of its own. Every time it is plugged in, something has to upload an 8051 image to its bootloader. Here the page does it, which is why the first connection takes two clicks: the stick drops off the bus and comes back with a different USB ID, and the browser asks again.</p>
+    <p>After that, <a href="coral.js">coral.js</a> wakes the chip with a few dozen register writes, sends the model's weights once, and then sends an instruction stream and one 224 by 224 image per inference. It is about 230 lines with no dependencies.</p>
+    <p>Camera frames go from this page to the USB stick and nowhere else. Nothing is uploaded and the page makes no network requests after it loads.</p>
+  </section>
+</main>
+
+<footer>
+  <p><a href="https://github.com/Hazzer890/coralcode">Source and write-up on GitHub</a> · Unofficial, not affiliated with Google · Firmware and model are Google's, under Apache 2.0</p>
+</footer>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

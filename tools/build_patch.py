@@ -13,7 +13,7 @@ LPM = "--lpm" in sys.argv  # experimental: advertise U1/U2 exit latencies so the
 OUT = ROOT / ("firmware/patched/coralcode_lpm_single_ep.bin" if LPM else "firmware/patched/coralcode_single_ep.bin")
 
 VENDOR_CODE = 0x02  # bRequest for both WebUSB (wIndex 2) and MS OS 2.0 (wIndex 7)
-LANDING_URL = "github.com/Hazzer890/coralcode"
+LANDING_URL = "hazzer890.github.io/coralcode/web/"
 INTERFACE_GUID = "{6b0c1c2e-7d55-4f0a-9d6b-3f1f6a1c4788}"
 
 # Stock routines and RAM (see re/NOTES.md).

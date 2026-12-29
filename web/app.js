@@ -1,0 +1,130 @@
+import { BOOTLOADER, RUNNING, Coral, parseModel, uploadFirmware } from "./coral.js";
+
+const FIRMWARE = "../firmware/patched/coralcode_single_ep.bin";
+const MODEL = "models/mobilenet_v2_1.0_224_quant_edgetpu.tflite";
+const LABELS = "models/imagenet_labels.txt";
+const SIZE = 224;
+
+const $ = (id) => document.getElementById(id);
+const canvas = $("frame"), ctx = canvas.getContext("2d", { willReadFrequently: true });
+let coral = null, labels = [], running = false, times = [];
+
+function step(name, state, text) {
+  const li = document.querySelector(`[data-step="${name}"]`);
+  li.className = state;
+  li.querySelector(".state").textContent = text;
+}
+
+function status(text, error = false) {
+  $("status").textContent = text;
+  $("status").className = error ? "error" : "";
+}
+
+const bytes = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
+
+async function connect() {
+  const device = await navigator.usb.requestDevice({ filters: [BOOTLOADER, RUNNING] });
+  if (device.vendorId === BOOTLOADER.vendorId) {
+    step("firmware", "busy", "uploading");
+    await uploadFirmware(device, await bytes(FIRMWARE));
+    step("firmware", "done", "loaded");
+    status("Firmware is in. The stick has restarted with a new USB ID, so click Connect once more and pick it again.");
+    return;
+  }
+  step("firmware", "done", "running");
+  step("chip", "busy", "waking");
+  coral = new Coral(device);
+  await coral.open();
+  step("chip", "done", "awake");
+  step("model", "busy", "uploading");
+  const [model, text] = await Promise.all([bytes(MODEL), fetch(LABELS).then((r) => r.text())]);
+  labels = text.trim().split("\n");
+  await coral.loadModel(parseModel(model));
+  step("model", "done", "MobileNet v2");
+  $("connect").hidden = true;
+  $("stop").hidden = false;
+  $("useCamera").disabled = $("file").disabled = false;
+  status("Ready. Use the camera or choose an image.");
+}
+
+async function classify() {
+  const rgba = ctx.getImageData(0, 0, SIZE, SIZE).data;
+  const rgb = new Uint8Array(SIZE * SIZE * 3);
+  for (let i = 0, j = 0; i < rgba.length; i += 4) { rgb[j++] = rgba[i]; rgb[j++] = rgba[i + 1]; rgb[j++] = rgba[i + 2]; }
+  const start = performance.now();
+  const [scores] = await coral.invoke(rgb);
+  times.push(performance.now() - start);
+  if (times.length > 30) times.shift();
+
+  const top = Array.from(scores, (score, i) => [score, i]).sort((a, b) => b[0] - a[0]).slice(0, 3);
+  $("top").replaceChildren(...top.map(([score, i]) => {
+    const li = document.createElement("li"), name = document.createElement("span"), pct = document.createElement("span");
+    name.textContent = labels[i].split(",")[0];
+    pct.className = "score";
+    pct.textContent = `${Math.round((score / 255) * 100)}%`;
+    li.append(name, pct);
+    return li;
+  }));
+  const median = [...times].sort((a, b) => a - b)[times.length >> 1];
+  $("ms").textContent = `${median.toFixed(1)} ms`;
+}
+
+/** Draw the centre square of a video or image onto the 224 pixel canvas. */
+function draw(source, width, height) {
+  const side = Math.min(width, height);
+  ctx.drawImage(source, (width - side) / 2, (height - side) / 2, side, side, 0, 0, SIZE, SIZE);
+}
+
+async function cameraLoop() {
+  const video = $("camera");
+  video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+  await video.play();
+  running = true;
+  let frames = 0, since = performance.now();
+  while (running) {
+    draw(video, video.videoWidth, video.videoHeight);
+    await classify();
+    if (++frames === 20) {
+      $("fps").textContent = (20000 / (performance.now() - since)).toFixed(0);
+      frames = 0; since = performance.now();
+    }
+    await new Promise(requestAnimationFrame);
+  }
+  video.srcObject.getTracks().forEach((t) => t.stop());
+}
+
+async function disconnect() {
+  running = false;
+  await new Promise((r) => setTimeout(r, 100)); // let the current inference finish
+  if (coral) await coral.close();
+  coral = null;
+  for (const s of ["chip", "model"]) step(s, "", "waiting");
+  $("connect").hidden = false;
+  $("stop").hidden = true;
+  $("useCamera").disabled = $("file").disabled = true;
+  status("Disconnected. The firmware stays loaded until the stick is unplugged.");
+}
+
+const guard = (fn) => async (...args) => {
+  try { await fn(...args); } catch (e) {
+    if (e.name === "NotFoundError") return; // the device picker was dismissed
+    running = false;
+    status(`${e.message} If the stick has stopped answering, unplug it and plug it back in.`, true);
+  }
+};
+
+if (!navigator.usb) {
+  $("connect").disabled = true;
+  status("This browser has no WebUSB. Use Chrome or Edge on a desktop.", true);
+}
+$("connect").addEventListener("click", guard(connect));
+$("stop").addEventListener("click", guard(disconnect));
+$("useCamera").addEventListener("click", guard(async () => { if (!running) await cameraLoop(); }));
+$("file").addEventListener("change", guard(async (e) => {
+  running = false;
+  const image = await createImageBitmap(e.target.files[0]);
+  await new Promise((r) => setTimeout(r, 100));
+  draw(image, image.width, image.height);
+  $("fps").textContent = "…";
+  await classify();
+}));
