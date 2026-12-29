@@ -2,13 +2,22 @@
 // Needs bench/setup.sh and the fixtures in bench/cache/fixtures.
 import { readFileSync } from "node:fs";
 import { WebUSB } from "usb";
-import { Coral, RUNNING, parseModel } from "./coral.js";
+import { BOOTLOADER, Coral, RUNNING, parseModel, uploadFirmware } from "./coral.js";
 
 const cache = new URL("../bench/cache/", import.meta.url);
 const file = (path) => new Uint8Array(readFileSync(new URL(path, cache)));
 const usb = new WebUSB({ allowAllDevices: true });
-const device = (await usb.getDevices()).find((d) => d.vendorId === RUNNING.vendorId && d.productId === RUNNING.productId);
-if (!device) throw new Error("no running Coral found; flash firmware with tools/coral.py first");
+const find = async (ids) => (await usb.getDevices()).find((d) => d.vendorId === ids.vendorId && d.productId === ids.productId);
+
+// A stick in its bootloader gets the patched firmware first, through the same code the demo page uses.
+const boot = await find(BOOTLOADER);
+if (boot) {
+  await uploadFirmware(boot, new Uint8Array(readFileSync(new URL("../firmware/patched/coralcode_single_ep.bin", import.meta.url))));
+  console.log("firmware uploaded over DFU");
+  await new Promise((r) => setTimeout(r, 2000));
+}
+const device = await find(RUNNING);
+if (!device) throw new Error("no Coral found");
 
 const coral = new Coral(device);
 await coral.open();
