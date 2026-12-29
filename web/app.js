@@ -20,6 +20,10 @@ function status(text, error = false) {
   $("status").className = error ? "error" : "";
 }
 
+function setSources(enabled) {
+  for (const el of [$("useCamera"), $("file"), ...document.querySelectorAll(".sample")]) el.disabled = !enabled;
+}
+
 const bytes = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
 
 async function connect() {
@@ -43,7 +47,7 @@ async function connect() {
   step("model", "done", "MobileNet v2");
   $("connect").hidden = true;
   $("stop").hidden = false;
-  $("useCamera").disabled = $("file").disabled = false;
+  setSources(true);
   status("Ready. Use the camera or choose an image.");
 }
 
@@ -101,7 +105,7 @@ async function disconnect() {
   for (const s of ["chip", "model"]) step(s, "", "waiting");
   $("connect").hidden = false;
   $("stop").hidden = true;
-  $("useCamera").disabled = $("file").disabled = true;
+  setSources(false);
   status("Disconnected. The firmware stays loaded until the stick is unplugged.");
 }
 
@@ -120,11 +124,15 @@ if (!navigator.usb) {
 $("connect").addEventListener("click", guard(connect));
 $("stop").addEventListener("click", guard(disconnect));
 $("useCamera").addEventListener("click", guard(async () => { if (!running) await cameraLoop(); }));
-$("file").addEventListener("change", guard(async (e) => {
+async function classifyImage(blob) {
   running = false;
-  const image = await createImageBitmap(e.target.files[0]);
-  await new Promise((r) => setTimeout(r, 100));
+  const image = await createImageBitmap(blob);
+  await new Promise((r) => setTimeout(r, 100)); // let a camera inference finish
   draw(image, image.width, image.height);
   $("fps").textContent = "…";
   await classify();
-}));
+}
+$("file").addEventListener("change", guard((e) => classifyImage(e.target.files[0])));
+for (const button of document.querySelectorAll(".sample")) {
+  button.addEventListener("click", guard(async () => classifyImage(await (await fetch(button.dataset.src)).blob())));
+}

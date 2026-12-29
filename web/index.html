@@ -35,10 +35,13 @@
       <div class="source">
         <button id="useCamera" type="button" class="quiet" disabled>Use camera</button>
         <label class="file quiet"><input id="file" type="file" accept="image/*" disabled>Choose an image</label>
+        <button type="button" class="quiet sample" data-src="samples/parrot.jpg" disabled>Sample: parrot</button>
+        <button type="button" class="quiet sample" data-src="samples/cat.png" disabled>Sample: cat</button>
       </div>
     </div>
     <div class="results">
       <h2>Top matches</h2>
+      <p class="hint">MobileNet v2 knows 1,000 ImageNet objects. It has no class for people, faces or rooms, so point it at one thing, such as a mug, a keyboard or a pet.</p>
       <ol id="top">
         <li class="empty">Nothing yet. Connect, then pick the camera or an image.</li>
       </ol>

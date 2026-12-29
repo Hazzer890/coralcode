@@ -66,6 +66,7 @@ canvas { display: block; width: 224px; height: 224px; background: var(--panel); 
 .source { display: flex; flex-direction: column; gap: .5rem; margin-top: .75rem; }
 .source > * { text-align: center; }
 
+.hint { margin: 0 0 .75rem; font-size: 15px; color: var(--soft); }
 #top { list-style: none; margin: 0; padding: 0; }
 #top li { display: grid; grid-template-columns: 1fr auto; gap: 1rem; padding: .55rem 0; border-bottom: 1px solid var(--line); }
 #top li:first-child { font-size: 1.35rem; }
