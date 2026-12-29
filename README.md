@@ -35,3 +35,7 @@ tools/coral.py r32 0x1a30c
 - a fix for the interrupt endpoint's `wBytesPerInterval`, which Linux used to correct on every plug
 
 Register access and the bulk endpoints are unchanged. `re/NOTES.md` has the map of the stock image that the patch relies on.
+
+## Benchmark
+
+`bench/setup.sh` downloads Google's runtime library and four test models. `bench/bench.py` times them on whatever firmware is running. Results are in `bench/RESULTS.md`.

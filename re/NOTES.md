@@ -19,6 +19,8 @@ Version stamp `18 09 10 05` at 0x18a3. Built with Keil C51. Code and XDATA are s
 
 ## Memory
 
+XDATA address `X` at 0x8000 and above is the chip register at `0x10000 + X`, the same address the host uses in its vendor requests. Names for those come from `beagle_csr_offsets.h` in libedgetpu: 0x9018 is `bo0_fifo_status`, 0x907c is `gcbb_credit0`, 0xa30c to 0xa33c are the `scu_ctrl` registers, 0xa200 is `efuse_00`.
+
 | Address | What it holds |
 |---|---|
 | XDATA 0x0018 | Endpoint 0 transmit buffer. 162 bytes have been sent from it without trouble |
@@ -45,3 +47,11 @@ Version stamp `18 09 10 05` at 0x18a3. Built with Keil C51. Code and XDATA are s
 ## Bootloader
 
 The bootloader at `1a6e:089a` takes a plain image over DFU with no signature or checksum. A DFU_DETACH request to the running firmware followed by a port reset returns to it. Images up to 12,117 bytes are known to load, since that is the size of the stock multi-endpoint image.
+
+## Serial number
+
+No per-chip ID has been confirmed. The block at chip address 0x1a200 (`efuse_00`) reads back what look like address and value pairs. Whether any of it differs between sticks needs a second Coral to compare.
+
+## Warm reboot
+
+The firmware survives a warm reboot of the host, because the USB port keeps power. Only unplugging or a DFU_DETACH returns the stick to its bootloader.
