@@ -40,6 +40,21 @@ class Table {
     return v && new Uint8Array(this.view.buffer, this.view.byteOffset + v.start, v.length);
   }
   string(field) { const b = this.bytes(field); return b && new TextDecoder().decode(b); }
+  byte(field, fallback = 0) { const p = this.slot(field); return p ? this.view.getInt8(p) : fallback; }
+  uint(field, fallback = 0) { const p = this.slot(field); return p ? this.view.getUint32(p, true) : fallback; }
+  table(field) { const p = this.slot(field); return p ? new Table(this.view, p + this.view.getUint32(p, true)) : null; }
+  ints(field) {
+    const v = this.vector(field);
+    return Array.from({ length: v ? v.length : 0 }, (_, i) => this.view.getInt32(v.start + 4 * i, true));
+  }
+  floats(field) {
+    const v = this.vector(field);
+    return Array.from({ length: v ? v.length : 0 }, (_, i) => this.view.getFloat32(v.start + 4 * i, true));
+  }
+  longs(field) {
+    const v = this.vector(field);
+    return Array.from({ length: v ? v.length : 0 }, (_, i) => Number(this.view.getBigInt64(v.start + 8 * i, true)));
+  }
   tables(field) {
     const v = this.vector(field);
     return Array.from({ length: v ? v.length : 0 }, (_, i) => {
@@ -56,36 +71,90 @@ class Table {
   }
 }
 
-/** Pull the Edge TPU executables out of a compiled `_edgetpu.tflite` file. */
-export function parseModel(tflite) {
-  // The custom op payload is a FlatBuffer with file identifier "DWN1" right after its root offset.
-  const magic = [0x44, 0x57, 0x4e, 0x31];
-  const at = tflite.findIndex((_, i) => magic.every((m, j) => tflite[i + j] === m));
-  if (at < 4) throw new Error("not an Edge TPU compiled model");
-  const pkg = Table.root(tflite.subarray(at - 4));
-  const multi = Table.root(pkg.bytes(1));
-  const executables = multi.byteVectors(0).map((raw) => {
-    const exe = Table.root(raw);
-    // `size` is what crosses USB (padded to 8 bytes); `shape` is height, width, channels of the real tensor.
-    const layer = (l) => ({ name: l.string(0), size: l.int(1), shape: [l.int(2), l.int(3), l.int(4)] });
-    return {
-      type: exe.short(13),
-      instructions: exe.tables(5).map((b) => b.bytes(0)),
-      parameters: exe.bytes(6),
-      inputs: exe.tables(8).map(layer),
-      outputs: exe.tables(9).map(layer),
-    };
+/**
+ * Where each element of a tiled output sits in the bytes the chip sends, in y, x, z order.
+ * The chip computes large outputs on a grid of tiles and sends each tile's block in turn.
+ * This is OutputLayerInformation::GetBufferIndex in libedgetpu.
+ */
+function outputIndex([y, x, z], layout) {
+  const index = new Int32Array(y * x * z);
+  if (y === 1 && x === 1) return index.map((_, i) => i);
+  const [yTile, xTile, tileOffset, xOffset, yRow, rowSize] = [0, 1, 2, 3, 4, 5].map((f) => layout.ints(f));
+  let at = 0;
+  for (let j = 0; j < y; j++) for (let i = 0; i < x; i++) {
+    const base = tileOffset[yTile[j] + xTile[i]] + yRow[j] * rowSize[i] + xOffset[i];
+    for (let k = 0; k < z; k++) index[at++] = base + k;
+  }
+  return index;
+}
+
+function parseExecutable(raw) {
+  const exe = Table.root(raw);
+  const chunks = exe.tables(5).map((b) => b.bytes(0));
+  // `size` is what crosses USB (padded); `shape` is height, width, channels of the real tensor.
+  const layer = (l, output) => {
+    const shape = [l.int(2), l.int(3), l.int(4)];
+    return { name: l.string(0), size: l.int(1), shape, signed: l.short(6) === 8, index: output ? outputIndex(shape, l.table(8).table(0)) : null };
+  };
+  // The compiler lists every transfer of a run in order. Following that list is the whole protocol.
+  const kinds = { "0,1": "input", "0,2": "parameters", "1,0": "output" };
+  const steps = exe.table(7).tables(0).map((hint) => {
+    const body = hint.table(1);
+    switch (hint.byte(0)) {
+      case 1: { // data transfer
+        const meta = body.table(0);
+        return { kind: kinds[`${hint.short(2)},${meta.short(0)}`], name: meta.string(2), offset: body.int(1), size: body.int(2) };
+      }
+      case 2: return { kind: "instructions", data: chunks[body.int(0)] };
+      case 3: return { kind: "interrupt" };
+      default: throw new Error("model uses a transfer type this driver does not know");
+    }
   });
+  if (steps.some((s) => !s.kind)) throw new Error("model uses a buffer type this driver does not know");
+  return {
+    type: exe.short(13),
+    steps,
+    parameters: exe.bytes(6),
+    inputs: exe.tables(8).map((l) => layer(l, false)),
+    outputs: exe.tables(9).map((l) => layer(l, true)),
+  };
+}
+
+/**
+ * Parse a compiled `_edgetpu.tflite` file: the TensorFlow Lite graph around the Edge TPU op, and the
+ * executables inside it. Field numbers follow tensorflow/lite/schema/schema.fbs.
+ */
+export function parseModel(tflite) {
+  const root = Table.root(tflite);
+  const graph = root.tables(2)[0];
+  const buffers = root.tables(4).map((b) => b.bytes(0));
+  const tensors = graph.tables(0).map((t) => {
+    const q = t.table(4);
+    return { name: t.string(3), shape: t.ints(0), scale: q?.floats(2)[0] ?? 0, zeroPoint: q?.longs(3)[0] ?? 0, data: buffers[t.uint(2)] };
+  });
+  // Builtin operators keep their number, custom ones get their name. 32 is CUSTOM.
+  const codes = root.tables(1).map((c) => { const n = Math.max(c.byte(0), c.int(3)); return n === 32 ? c.string(1) : n; });
+  const ops = graph.tables(3).map((o) => ({ kind: codes[o.uint(0)], inputs: o.ints(1), outputs: o.ints(2), options: o.bytes(5) }));
+  const tpu = ops.find((o) => o.kind === "edgetpu-custom-op");
+  if (!tpu) throw new Error("not an Edge TPU compiled model");
+
+  // The op's payload holds a FlatBuffer with file identifier "DWN1" right after its root offset.
+  const payload = tpu.options;
+  let at = 4;
+  while (at < payload.length && !(payload[at] === 0x44 && payload[at + 1] === 0x57 && payload[at + 2] === 0x4e && payload[at + 3] === 0x31)) at++;
+  if (at >= payload.length) throw new Error("Edge TPU op has no executable package");
+  const pkg = Table.root(payload.subarray(at - 4));
+  const executables = Table.root(pkg.bytes(1)).byteVectors(0).map(parseExecutable);
   const caching = executables.find((e) => e.type === TYPE_PARAMETER_CACHING);
   const inference = executables.find((e) => e.type !== TYPE_PARAMETER_CACHING);
   if (!inference) throw new Error("model has no inference executable");
   if (inference.inputs.length !== 1) throw new Error("only single-input models are supported");
-  return { caching, inference, input: inference.inputs[0], outputs: inference.outputs };
+  return { caching, inference, input: inference.inputs[0], outputs: inference.outputs, tensors, ops, tpu };
 }
 
 export class Coral {
   /** @param {USBDevice} device a device matching RUNNING, i.e. with firmware already loaded */
-  constructor(device) { this.device = device; this.model = null; }
+  constructor(device) { this.device = device; this.model = null; this.pending = new Uint8Array(0); }
 
   async read(offset, bytes = 4) {
     const r = await this.device.controlTransferIn(
@@ -154,36 +223,63 @@ export class Coral {
     await this.device.transferOut(1, data);
   }
 
-  /** Upload a parsed model's parameters to the chip. Call once per model. */
-  async loadModel(model) {
-    this.model = model;
-    if (!model.caching) return;
-    for (const chunk of model.caching.instructions) await this.send(TAG_INSTRUCTIONS, chunk);
-    await this.send(TAG_PARAMETERS, model.caching.parameters);
-    await this.device.transferIn(2, 16); // completion event
+  /** Take `size` bytes of output. The chip sends it in pieces, and a piece can run past what was asked for. */
+  async receive(size) {
+    const data = new Uint8Array(size);
+    let got = Math.min(size, this.pending.length);
+    data.set(this.pending.subarray(0, got));
+    this.pending = this.pending.subarray(got);
+    while (got < size) {
+      const r = await this.device.transferIn(1, Math.ceil((size - got) / 1024) * 1024);
+      const piece = new Uint8Array(r.data.buffer, r.data.byteOffset, r.data.byteLength);
+      const take = Math.min(size - got, piece.length);
+      data.set(piece.subarray(0, take), got);
+      got += take;
+      if (take < piece.length) this.pending = piece.slice(take);
+    }
+    return data;
   }
 
   /**
-   * Run one inference. Returns the raw output bytes, one Uint8Array per output layer.
-   * @param {Uint8Array} input exactly model.input.size bytes
+   * Run one executable by making its transfers in the order the compiler listed them.
+   * Sending them out of order can hang the chip until it is unplugged.
    */
-  async invoke(input, { sendInstructions = true } = {}) {
-    const { inference, outputs } = this.model;
-    if (input.byteLength !== this.model.input.size) throw new Error(`input must be ${this.model.input.size} bytes`);
-    if (sendInstructions) for (const chunk of inference.instructions) await this.send(TAG_INSTRUCTIONS, chunk);
-    await this.send(TAG_INPUT, input);
-    const total = outputs.reduce((n, o) => n + o.size, 0);
-    const raw = new Uint8Array(Math.ceil(total / 1024) * 1024);
-    for (let got = 0; got < total; ) {
-      const r = await this.device.transferIn(1, raw.length - got);
-      raw.set(new Uint8Array(r.data.buffer, r.data.byteOffset, r.data.byteLength), got);
-      got += r.data.byteLength;
+  async execute(exe, input) {
+    const outputs = Object.fromEntries(exe.outputs.map((o) => [o.name, new Uint8Array(o.size)]));
+    for (const step of exe.steps) {
+      if (step.kind === "instructions") await this.send(TAG_INSTRUCTIONS, step.data);
+      else if (step.kind === "interrupt") await this.device.transferIn(2, 16); // completion event
+      else if (step.kind === "output") outputs[step.name].set(await this.receive(step.size), step.offset);
+      else if (step.kind === "input") await this.send(TAG_INPUT, input.subarray(step.offset, step.offset + step.size));
+      else await this.send(TAG_PARAMETERS, exe.parameters.subarray(step.offset, step.offset + step.size));
     }
-    await this.device.transferIn(2, 16); // completion event
-    let at = 0;
-    return outputs.map((o) => {
-      const tensor = raw.subarray(at, at + o.shape[0] * o.shape[1] * o.shape[2]);
-      at += o.size;
+    return outputs;
+  }
+
+  /** Upload a parsed model's parameters to the chip. Call once per model. */
+  async loadModel(model) {
+    this.model = model;
+    this.pending = new Uint8Array(0);
+    if (model.caching) await this.execute(model.caching);
+  }
+
+  /**
+   * Run one inference. Returns one Uint8Array per output of the Edge TPU op, in the tensor's own
+   * element order. Signed 8-bit tensors come back as their raw bytes.
+   * @param {Uint8Array} input the input tensor, height x width x channels
+   */
+  async invoke(input) {
+    const { inference, input: layer } = this.model;
+    const [y, x, z] = layer.shape;
+    if (input.byteLength !== y * x * z) throw new Error(`input must be ${y * x * z} bytes`);
+    const padded = new Uint8Array(layer.size);
+    padded.set(input);
+    if (layer.signed) for (let i = 0; i < input.byteLength; i++) padded[i] ^= 0x80; // the chip works unsigned
+    const raw = await this.execute(inference, padded);
+    return inference.outputs.map((o) => {
+      const wire = raw[o.name], index = o.index, flip = o.signed ? 0x80 : 0;
+      const tensor = new Uint8Array(index.length);
+      for (let i = 0; i < index.length; i++) tensor[i] = wire[index[i]] ^ flip;
       return tensor;
     });
   }

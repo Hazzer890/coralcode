@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { WebUSB } from "usb";
 import { BOOTLOADER, Coral, RUNNING, parseModel, uploadFirmware } from "./coral.js";
+import { detector } from "./detect.js";
 
 const cache = new URL("../bench/cache/", import.meta.url);
 const file = (path) => new Uint8Array(readFileSync(new URL(path, cache)));
@@ -33,6 +34,22 @@ for (const name of ["mobilenet_v1_0.25_128_quant_edgetpu", "mobilenet_v2_1.0_224
   const same = output.length === expected.length && output.every((v, i) => v === expected[i]);
   failed ||= !same;
   console.log(`${name}: ${same ? "matches libedgetpu" : "MISMATCH"}, ${ms.toFixed(3)} ms per inference`);
+}
+// Detection: the chip's raw boxes and scores go through detect.js.
+{
+  const model = parseModel(new Uint8Array(readFileSync(new URL("models/ssdlite_mobiledet_coco_qat_postprocess_edgetpu.tflite", import.meta.url))));
+  const labels = readFileSync(new URL("models/coco_labels.txt", import.meta.url), "utf8").trim().split("\n");
+  const input = new Uint8Array(readFileSync(new URL("samples/parrot.320.rgb", import.meta.url)));
+  await coral.loadModel(model);
+  const detect = detector(model);
+  let outputs;
+  const runs = 100, start = performance.now();
+  for (let i = 0; i < runs; i++) outputs = await coral.invoke(input);
+  const ms = (performance.now() - start) / runs;
+  const found = detect(outputs).map((d) => `${labels[d.label]} ${d.score.toFixed(2)}`);
+  const same = found.length === 1 && found[0] === "bird 0.77";
+  failed ||= !same;
+  console.log(`ssdlite_mobiledet: ${same ? "finds the parrot" : "WRONG"} (${found.join(", ")}), ${ms.toFixed(3)} ms per inference`);
 }
 await coral.close();
 process.exit(failed ? 1 : 0);

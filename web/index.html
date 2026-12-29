@@ -11,7 +11,7 @@
 <header>
   <p class="kicker">coralcode · WebUSB demo</p>
   <h1>Coral in a browser tab</h1>
-  <p class="lede">Plug in a Coral USB Accelerator and this page will load its firmware, upload MobileNet v2 and classify your camera, all over WebUSB. There is nothing to install and no native code.</p>
+  <p class="lede">Plug in a Coral USB Accelerator and this page will load its firmware, upload an object detector and find things in your camera, all over WebUSB. There is nothing to install and no native code.</p>
 </header>
 
 <main>
@@ -28,9 +28,9 @@
     <p id="status" role="status">Needs Chrome or Edge on a desktop, and a Coral on a USB 3 port.</p>
   </section>
 
-  <section class="run" aria-label="Classification">
+  <section class="run" aria-label="Detection">
     <div class="view">
-      <canvas id="frame" width="224" height="224" aria-label="The 224 by 224 image sent to the chip"></canvas>
+      <canvas id="frame" width="320" height="320" aria-label="The 320 by 320 image sent to the chip, with a box around each thing found"></canvas>
       <video id="camera" playsinline muted hidden></video>
       <div class="source">
         <button id="useCamera" type="button" class="quiet" disabled>Use camera</button>
@@ -40,8 +40,8 @@
       </div>
     </div>
     <div class="results">
-      <h2>Top matches</h2>
-      <p class="hint">MobileNet v2 knows 1,000 ImageNet objects. It has no class for people, faces or rooms, so point it at one thing, such as a mug, a keyboard or a pet.</p>
+      <h2>Found</h2>
+      <p class="hint">MobileDet knows 90 everyday things: people, pets, cups, phones, chairs, laptops and so on. It shows what it is at least 50% sure of.</p>
       <ol id="top">
         <li class="empty">Nothing yet. Connect, then pick the camera or an image.</li>
       </ol>
@@ -55,7 +55,7 @@
   <section class="notes">
     <h2>What is happening</h2>
     <p>The stick has no firmware of its own. Every time it is plugged in, something has to upload an 8051 image to its bootloader. Here the page does it, which is why the first connection takes two clicks: the stick drops off the bus and comes back with a different USB ID, and the browser asks again.</p>
-    <p>After that, <a href="coral.js">coral.js</a> wakes the chip with a few dozen register writes, sends the model's weights once, and then sends an instruction stream and one 224 by 224 image per inference. It is about 230 lines with no dependencies.</p>
+    <p>After that, <a href="coral.js">coral.js</a> wakes the chip with a few dozen register writes, sends the model's weights once, and then sends an instruction stream and one 320 by 320 image per frame. The chip returns 2,034 candidate boxes with a score for each of 91 classes, and <a href="detect.js">detect.js</a> picks the ones worth drawing. The two files are about 400 lines with no dependencies.</p>
     <p>Camera frames go from this page to the USB stick and nowhere else. Nothing is uploaded and the page makes no network requests after it loads.</p>
   </section>
 </main>

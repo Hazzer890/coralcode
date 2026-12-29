@@ -4,7 +4,7 @@
 
 Created in [T3 Code](https://t3.codes).
 
-The Google Coral USB Accelerator runs firmware built in 2018. This repo takes that firmware apart, patches it, measures whether new firmware could make the stick faster, and ends with a 230-line driver that runs the stick from a browser tab.
+The Google Coral USB Accelerator runs firmware built in 2018. This repo takes that firmware apart, patches it, measures whether new firmware could make the stick faster, and ends with a 400-line driver that runs object detection on the stick from a browser tab.
 
 **[Try the demo](https://hazzer890.github.io/coralcode/web/)** with a Coral and desktop Chrome. Nothing to install.
 
@@ -14,7 +14,7 @@ Short version of what I found:
 - The bootloader takes any image you give it. There is no signature and no checksum.
 - A patched image now gives the stick a name, WebUSB and Windows driver descriptors, and optional link power saving.
 - Firmware cannot make inference faster. A USB trace shows where the time goes, and the firmware's share is around 1%.
-- The whole USB protocol fits in one small JavaScript file, with output identical to Google's runtime.
+- The whole USB protocol fits in one small JavaScript file, with output identical to Google's runtime and the same speed on a detection model.
 
 ## The stick has no firmware
 
@@ -84,22 +84,25 @@ Stock and patched firmware benchmark the same, with byte-identical outputs:
 
 Full numbers and method are in `bench/RESULTS.md`.
 
-## A driver in 230 lines
+## A driver in 400 lines
 
-Once the trace was readable, the protocol turned out to be small. The host wakes the chip with a few dozen register writes. Everything else goes to one bulk endpoint as an 8-byte header (length and a tag) followed by data: instructions, parameters or input. Results come back on a second endpoint. The compiled model is a FlatBuffer inside the `.tflite` file, and its instruction streams go to the chip as stored.
+Once the trace was readable, the protocol turned out to be small. The host wakes the chip with a few dozen register writes. Everything else goes to one bulk endpoint as an 8-byte header (length and a tag) followed by data: instructions, parameters or input. Results come back on a second endpoint. The compiled model is a FlatBuffer inside the `.tflite` file. It lists every transfer of a run in order, so the driver only has to follow the list, and its instruction streams go to the chip as stored.
 
-`web/coral.js` implements that against the WebUSB API, including the DFU firmware upload, with no dependencies. Under Node it matches Google's runtime byte for byte:
+`web/coral.js` implements that against the WebUSB API, including the DFU firmware upload, with no dependencies. `web/detect.js` adds the CPU half of an SSD detector: decoding boxes against their anchors and non-maximum suppression. Timings under Node:
 
 | Model | libedgetpu | coral.js |
 |---|---|---|
-| MobileNet v1 0.25 128 | 0.81 ms | 1.04 ms |
-| MobileNet v2 1.0 224 | 2.69 ms | 2.98 ms |
+| MobileNet v1 0.25 128 | 0.81 ms | 1.08 ms |
+| MobileNet v2 1.0 224 | 2.69 ms | 3.05 ms |
+| SSDLite MobileDet 320 | 8.14 ms | 8.6 ms |
+
+The classifier outputs match Google's runtime byte for byte. The detector's boxes and scores match [tinytpu](https://github.com/Hazzer890/tinytpu), a Python port of this driver that is itself checked against Google's runtime.
 
 It is not the first browser driver for the Coral. Google published [WebCoral](https://coral.googlesource.com/webcoral) in 2021. This one is meant to be read: one file that shows the whole protocol.
 
 ## Try it
 
-In a browser: open the [demo](https://hazzer890.github.io/coralcode/web/), click Connect, and pick the stick. If it is fresh from being plugged in, the page uploads the firmware first and asks you to connect a second time, because the stick comes back with a different USB ID.
+In a browser: open the [demo](https://hazzer890.github.io/coralcode/web/), click Connect, and pick the stick. It runs MobileDet on your camera and draws a box around what it finds. If it is fresh from being plugged in, the page uploads the firmware first and asks you to connect a second time, because the stick comes back with a different USB ID.
 
 From Linux, with `uv`, `dfu-util` and a udev rule that gives your user access to both USB IDs:
 
@@ -128,7 +131,7 @@ cd web && npm install && npm test
 ## Limits
 
 - One stick. Nothing here has been checked on a second Coral, on the M.2 or PCIe versions, or on a USB 2 port.
-- The driver handles single-input models that run entirely on the chip, such as the MobileNet classifiers. Detection models need CPU post-processing and a tiled output layout that it does not do.
+- The driver handles single-input classifiers and SSD detectors. The detector keeps one class per box and does not reproduce TensorFlow Lite's ordering of tied scores. Other CPU-side operators are not implemented.
 - No per-chip serial number. The chip has an eFuse block, but telling a serial from configuration data needs a second stick to compare.
 - Power draw was not measured, so the saving from link power management is unknown.
 - The multi-endpoint image is disassembled but not analysed.

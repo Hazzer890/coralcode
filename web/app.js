@@ -1,13 +1,15 @@
 import { BOOTLOADER, RUNNING, Coral, parseModel, uploadFirmware } from "./coral.js";
+import { detector } from "./detect.js";
 
 const FIRMWARE = "../firmware/patched/coralcode_single_ep.bin";
-const MODEL = "models/mobilenet_v2_1.0_224_quant_edgetpu.tflite";
-const LABELS = "models/imagenet_labels.txt";
-const SIZE = 224;
+const MODEL = "models/ssdlite_mobiledet_coco_qat_postprocess_edgetpu.tflite";
+const LABELS = "models/coco_labels.txt";
+const SIZE = 320; // the model's input is 320 x 320
+const THRESHOLD = 0.5;
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("frame"), ctx = canvas.getContext("2d", { willReadFrequently: true });
-let coral = null, labels = [], running = false, times = [];
+let coral = null, detect = null, labels = [], running = false, times = [];
 
 function step(name, state, text) {
   const li = document.querySelector(`[data-step="${name}"]`);
@@ -43,8 +45,10 @@ async function connect() {
   step("model", "busy", "uploading");
   const [model, text] = await Promise.all([bytes(MODEL), fetch(LABELS).then((r) => r.text())]);
   labels = text.trim().split("\n");
-  await coral.loadModel(parseModel(model));
-  step("model", "done", "MobileNet v2");
+  const parsed = parseModel(model);
+  detect = detector(parsed);
+  await coral.loadModel(parsed);
+  step("model", "done", "MobileDet");
   $("connect").hidden = true;
   $("stop").hidden = false;
   setSources(true);
@@ -56,24 +60,44 @@ async function classify() {
   const rgb = new Uint8Array(SIZE * SIZE * 3);
   for (let i = 0, j = 0; i < rgba.length; i += 4) { rgb[j++] = rgba[i]; rgb[j++] = rgba[i + 1]; rgb[j++] = rgba[i + 2]; }
   const start = performance.now();
-  const [scores] = await coral.invoke(rgb);
+  const found = detect(await coral.invoke(rgb), THRESHOLD);
   times.push(performance.now() - start);
   if (times.length > 30) times.shift();
 
-  const top = Array.from(scores, (score, i) => [score, i]).sort((a, b) => b[0] - a[0]).slice(0, 3);
-  $("top").replaceChildren(...top.map(([score, i]) => {
+  // Boxes go on top of the frame that was sent. The next frame paints over them.
+  ctx.lineWidth = 2;
+  ctx.font = "13px ui-monospace, monospace";
+  ctx.textBaseline = "top";
+  for (const { box: [top, left, bottom, right], label } of found) {
+    const x = left * SIZE, y = top * SIZE, text = labels[label];
+    ctx.strokeStyle = "#b8452f";
+    ctx.strokeRect(x, y, (right - left) * SIZE, (bottom - top) * SIZE);
+    ctx.fillStyle = "#b8452f";
+    ctx.fillRect(Math.max(x, 0), Math.max(y, 0), ctx.measureText(text).width + 8, 18);
+    ctx.fillStyle = "#fff8f2";
+    ctx.fillText(text, Math.max(x, 0) + 4, Math.max(y, 0) + 3);
+  }
+
+  const rows = found.slice(0, 6).map(({ label, score }) => {
     const li = document.createElement("li"), name = document.createElement("span"), pct = document.createElement("span");
-    name.textContent = labels[i].split(",")[0];
+    name.textContent = labels[label];
     pct.className = "score";
-    pct.textContent = `${Math.round((score / 255) * 100)}%`;
+    pct.textContent = `${Math.round(score * 100)}%`;
     li.append(name, pct);
     return li;
-  }));
+  });
+  if (!rows.length) {
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.textContent = "Nothing it recognises in this frame.";
+    rows.push(li);
+  }
+  $("top").replaceChildren(...rows);
   const median = [...times].sort((a, b) => a - b)[times.length >> 1];
   $("ms").textContent = `${median.toFixed(1)} ms`;
 }
 
-/** Draw the centre square of a video or image onto the 224 pixel canvas. */
+/** Draw the centre square of a video or image onto the canvas at the model's input size. */
 function draw(source, width, height) {
   const side = Math.min(width, height);
   ctx.drawImage(source, (width - side) / 2, (height - side) / 2, side, side, 0, 0, SIZE, SIZE);
